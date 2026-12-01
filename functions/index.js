@@ -31,6 +31,10 @@ exports.followUpReminders = onSchedule({ schedule: 'every 15 minutes', retryCoun
   await sendDueFollowUps(getFirestore(), getMessaging(), new Date());
 });
 
+// Step 7: "Ask Knock", the AI assistant. Needs the ANTHROPIC_KEY secret (see functions/README.md).
+const ASSISTANT_ON = true;
+if (ASSISTANT_ON) Object.assign(exports, require('./assistant'));
+
 // Step 2 (invoices + Stripe payment links) is built but OFF until Stripe is set up. To turn it on, set
 // this to true (and PAYMENTS_ON in the app's cloud.js), then follow functions/README.md "Step 2".
 const PAYMENTS_ON = false;

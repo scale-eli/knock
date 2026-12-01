@@ -17,9 +17,9 @@ owner's accounts (Firebase deploys, Stripe, Twilio, Meta) as instructions for Cl
 | 4 | Automations: door status → follow-up + reminder | **Built.** Follow-ups work in the app now; push reminders start once `followUpReminders` is deployed |
 | 5 | Lead capture: public form/QR, then Meta Lead Ads | Not started |
 | 6 | Service plans + agreements + e-signatures | Not started (needs step 2) |
-| 7 | "Ask Knock" AI assistant | Not started |
+| 7 | "Ask Knock" AI assistant | **Built.** Offline answers work now; Claude answers once `ANTHROPIC_KEY` is set and `askKnock` is deployed |
 
-Steps 5 and 7 don't depend on Stripe or Twilio and can be built next.
+Step 5 doesn't depend on Stripe or Twilio and can be built next.
 
 ## Decisions made
 
@@ -37,6 +37,9 @@ Steps 5 and 7 don't depend on Stripe or Twilio and can be built next.
   in a `followups` collection, so they work offline and need no rules change. The rule is per status
   (`followUpHours`, set in Settings → a status; Come Back and Lead default to 1 day). The plan's general
   `automations` collection is not built yet; add it when there's a second kind of automation.
+- **Ask Knock** uses `claude-haiku-5-5` with a manual tool loop (no beta helpers) in `lib/assistant.js`.
+  Lookups are read-only; the only "write" is a follow-up *proposal* the rep confirms in the app. Not
+  built yet from the plan: overdue invoices (needs step 2) and sending texts (needs step 3).
 - **Payments decide "Paid".** Stripe payments are server-written records in `payments`; the app counts
   an invoice as paid when its payments cover the total.
 

@@ -48,6 +48,30 @@ firebase functions:secrets:set STRIPE_SECRET
 Secrets live in Google Secret Manager. Never put them in code, in `.env` files in this repo, or in
 the app.
 
+## Step 7: "Ask Knock" assistant
+
+In the app: the ✨ button on the map (top left) or **Ask** in Planner opens a chat. Reps ask about their
+doors, follow-ups, appointments and pipeline in plain words. Claude answers using read-only lookups into
+the team's data (`lib/assistant.js`). It can't change anything: when asked to schedule a follow-up it
+shows a **Confirm** button, and only the rep's tap saves it. With no signal (or before this is set up),
+the app answers the common questions itself from the phone's data.
+
+- Model: `claude-haiku-5-5` (fast and cheap for short answers). Change `MODEL` in `lib/assistant.js`.
+- Limits: 60 questions per person per day (`aiUsage`, server-only), short answers, at most 6 lookup rounds.
+- Privacy: the question and the looked-up data (names, addresses, counts) are sent to Anthropic's API.
+
+Setup:
+
+1. Create an API key at **console.anthropic.com** → API keys (add a payment method and, under
+   Limits, a monthly spend limit, e.g. $10).
+2. From the `knock` folder:
+   ```bash
+   firebase functions:secrets:set ANTHROPIC_KEY
+   firebase deploy --only functions:knock-server
+   ```
+3. In Knock, tap ✨ and ask "How many doors have I knocked today?". Answers without the small grey
+   "Answered on this phone" note come from Claude.
+
 ## Step 4: follow-up reminders
 
 In the app: logging **Come Back** or **Lead** schedules a follow-up on the house (1 day later; change

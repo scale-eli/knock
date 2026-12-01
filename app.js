@@ -353,6 +353,7 @@ const ui = {
   fitOnShow: false,
   demoMsg: '',
   minimized: null, // an appointment swiped down into its customer: { sheet, customerId }
+  ask: { msgs: [], busy: false }, // the Ask Knock chat: [{ role: 'user' | 'assistant', text, proposals, offline }]
 };
 
 /* ---------------------------------------------------------------- small html helpers */
@@ -658,6 +659,75 @@ function saveInvoice(e) {
 
 const nextInvoiceNumber = () => Math.max(1000, ...S.invoices.map((i) => Number(i.number) || 0)) + 1;
 
+/* --- Ask Knock (step 7) ---
+   Questions go to the server (askKnock: Claude with read-only lookups into the team's data). With no
+   signal, or before the server is set up, simple questions are answered here from this phone's data. */
+
+const ASK_SUGGESTIONS = ['How many doors have I knocked today?', 'Who do I need to go back to?', 'What appointments are today?', 'How’s the pipeline looking?'];
+
+V.ask = () => {
+  const { msgs, busy } = ui.ask;
+  const bubble = (m, i) => `<div class="ask-msg ${m.role}">${esc(m.text).replace(/\n/g, '<br>')}` +
+    (m.proposals || []).map((p, j) => p.type === 'followUp'
+      ? `<button class="ask-prop${p.done ? ' done' : ''}" data-act="ask-confirm" data-i="${i}" data-j="${j}"${p.done ? ' disabled' : ''}>${ic(p.done ? 'check' : 'clock')}` +
+        `<span>${p.done ? 'Follow-up added' : 'Confirm follow-up'}: ${esc(p.address || 'house')}, ${esc(fmtDay(p.dueAt))} ${esc(fmtTime(p.dueAt))}</span></button>`
+      : '').join('') +
+    (m.offline ? '<small class="ask-note">Answered on this phone (no server)</small>' : '') + `</div>`;
+  return {
+    title: `${ic('wand')} Ask Knock`,
+    body: `<div class="ask">` +
+      (msgs.length
+        ? msgs.map(bubble).join('') + (busy ? '<div class="ask-msg assistant busy"><i></i><i></i><i></i></div>' : '')
+        : `<div class="ask-intro">Ask about your doors, follow-ups, appointments and pipeline.</div>` +
+          `<div class="ask-chips">${ASK_SUGGESTIONS.map((q) => `<button class="ask-chip" data-act="ask-send" data-q="${esc(q)}">${esc(q)}</button>`).join('')}</div>`) +
+      `<form class="ask-bar" data-act-submit="ask-send"><input id="ask-input" placeholder="Ask a question" autocomplete="off" enterkeyhint="send"${busy ? ' disabled' : ''}>` +
+      `<button type="button" class="ask-send" data-act="ask-send" aria-label="Send"${busy ? ' disabled' : ''}>${ic('chev')}</button></form>` +
+      `<div class="foot">Uses your team’s Knock data. Questions are answered by Anthropic’s Claude.</div></div>`,
+  };
+};
+
+// The phone's clock and day boundaries, so "today" means the rep's today.
+function askClock() {
+  const now = new Date(), day = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const week = new Date(day); week.setDate(day.getDate() - day.getDay());
+  return { todayStart: day.toISOString(), weekStart: week.toISOString(), monthStart: new Date(now.getFullYear(), now.getMonth(), 1).toISOString(), tzOffset: now.getTimezoneOffset() };
+}
+
+// No signal: the questions people ask most, answered from this phone's copy of the data.
+function offlineAnswer(q) {
+  q = q.toLowerCase();
+  const list = (xs) => xs.map((x) => `• ${x}`).join('\n');
+  if (/follow|go back|come back|call ?back|callback|revisit/.test(q)) {
+    const fus = myFollowUps(), due = fus.filter((h) => new Date(h.followUp.dueAt) <= new Date());
+    if (!fus.length) return 'You have no follow-ups.';
+    return `${due.length} of your ${fus.length} follow-ups ${due.length === 1 ? 'is' : 'are'} due now.\n` +
+      list(fus.slice(0, 8).map((h) => `${houseName(h)}: ${get('statuses', h.followUp.statusId)?.name || 'follow up'}, ${fmtDay(h.followUp.dueAt)} ${fmtTime(h.followUp.dueAt)}`));
+  }
+  if (/appoint|appt|booked|schedule/.test(q)) {
+    const today = S.appointments.filter((a) => dayKey(a.start) === dayKey(new Date())).sort((a, b) => a.start.localeCompare(b.start));
+    if (!today.length) return 'No appointments today.';
+    return `${today.length} appointment${today.length === 1 ? '' : 's'} today:\n` +
+      list(today.map((a) => `${fmtTime(a.start)} ${fullName(get('customers', a.customerId) || { firstName: '', lastName: '' })}${a.closerId ? '' : ' (no tech yet)'}`));
+  }
+  if (/pipeline|stage|deal|customer|won|quote/.test(q)) {
+    return list(stages().map((s) => {
+      const cs = S.customers.filter((c) => c.stageId === s.id);
+      return `${s.name}: ${cs.length}${cs.length ? ` (${money(cs.reduce((t, c) => t + (Number(c.dealValue) || 0), 0))})` : ''}`;
+    }));
+  }
+  if (/door|knock|lead|sale|sold|today|how many/.test(q)) {
+    const mine = oneADay(S.visits.filter((v) => v.repId === me()?.id && inPeriod(v.date, 'today')));
+    const leads = mine.filter((v) => isLeadish(get('statuses', v.statusId))).length;
+    return `You’ve knocked ${mine.length} door${mine.length === 1 ? '' : 's'} today, with ${leads} lead${leads === 1 ? '' : 's'}.`;
+  }
+  return 'Without a signal I can answer about your doors today, follow-ups, today’s appointments and the pipeline. For anything else, try again when you’re online.';
+}
+
+function scrollAskToEnd() {
+  const body = [...document.querySelectorAll('.sheet-body')].at(-1);
+  if (body?.querySelector('.ask')) body.scrollTop = body.scrollHeight;
+}
+
 /* --- planner --- */
 
 function apptHTML(a, showDay) {
@@ -693,7 +763,7 @@ V.plannerRoot = () => {
   const dayLabel = keyToDate(ui.day).toLocaleDateString([], { weekday: 'long', month: 'short', day: 'numeric' });
   return {
     title: 'Planner',
-    right: `<button class="pill-btn" data-act="today">Today</button><button class="nav-btn" data-act="appt-new" aria-label="New appointment">${ic('plus')}</button>`,
+    right: `<button class="pill-btn" data-act="ask">${ic('wand')} Ask</button><button class="pill-btn" data-act="today">Today</button><button class="nav-btn" data-act="appt-new" aria-label="New appointment">${ic('plus')}</button>`,
     body:
       calendarHTML() +
       sec(dayLabel) +
@@ -1349,6 +1419,7 @@ function renderMapUI() {
   $('#map-ui').innerHTML =
     `<div class="map-top"><div class="chips">${chips}</div><button class="round-btn" data-act="map-menu" aria-label="Map menu">${ic('dots')}</button></div>` +
     `<button class="round-btn locate" data-act="locate" aria-label="My location">${ic('locate')}</button>` +
+    `<button class="round-btn ask" data-act="ask" aria-label="Ask Knock">${ic('wand')}</button>` +
     `<button class="round-btn sat${isSatellite() ? ' on' : ''}" data-act="map-type" aria-label="${isSatellite() ? 'Standard map' : 'Satellite view'}">${ic(isSatellite() ? 'map' : 'globe')}</button>` +
     `<button class="round-btn compass" id="compass" data-act="north" aria-label="Face north"><span class="needle"><i></i><b>N</b></span></button>` +
     `<div class="map-bottom">${bottom}</div>`;
@@ -1535,6 +1606,42 @@ const A = {
     toast('Follow-up done');
   },
   'fu-show'({ id }) { showHouse(id); },
+
+  ask(_, el) {
+    if (el.closest('.sheet')) { ui.sheets.at(-1).stack.push({ v: 'ask' }); render(); }
+    else openSheet({ stack: [{ v: 'ask' }] });
+    setTimeout(() => { scrollAskToEnd(); $('#ask-input')?.focus(); }, 50);
+  },
+  async 'ask-send'({ q }) {
+    const input = $('#ask-input'), text = (q || input?.value || '').trim();
+    if (!text || ui.ask.busy) return;
+    const history = ui.ask.msgs.slice(-10).map(({ role, text: t }) => ({ role, text: t }));
+    ui.ask.msgs.push({ role: 'user', text });
+    const local = () => ui.ask.msgs.push({ role: 'assistant', text: offlineAnswer(text), offline: true });
+    if (!teamMode() || !navigator.onLine) { local(); render(); scrollAskToEnd(); return; }
+    ui.ask.busy = true; render(); scrollAskToEnd();
+    try {
+      const r = await Cloud.call('askKnock', { message: text, history, clock: askClock() });
+      ui.ask.msgs.push({ role: 'assistant', text: r.text, proposals: r.proposals || [] });
+    } catch (e) {
+      const code = String(e.code || '').replace('functions/', '');
+      // Server not reachable or not set up yet: answer what we can here.
+      if (['not-found', 'internal', 'unavailable', 'deadline-exceeded'].includes(code) || e.message === 'offline') local();
+      else ui.ask.msgs.push({ role: 'assistant', text: e.message || 'Something went wrong. Try again.' });
+    }
+    ui.ask.busy = false;
+    render();
+    scrollAskToEnd();
+  },
+  'ask-confirm'({ i, j }) {
+    const p = ui.ask.msgs[+i]?.proposals?.[+j], h = p && get('houses', p.houseId);
+    if (!h || p.done) { if (!h) toast('That house isn’t on this phone yet'); return; }
+    h.followUp = { dueAt: p.dueAt, repId: me()?.id || null, statusId: h.statusId || null, note: p.note || '', createdAt: nowISO() };
+    p.done = true;
+    save();
+    render();
+    toast(`Follow-up set for ${fmtDay(p.dueAt)} ${fmtTime(p.dueAt)}`);
+  },
   'cust-create'({ house }) { const c = createCustomer(get('houses', house)); push('customer', c.id, true); },
   'cust-new'() { const c = createCustomer(null); push('customer', c.id, false); },
   'cust-del'({ id }, el) {
@@ -1879,6 +1986,10 @@ function endGesture() {
 document.addEventListener('pointerup', endGesture);
 document.addEventListener('pointercancel', endGesture);
 document.addEventListener('click', (e) => { if (eatClick) { eatClick = false; e.stopPropagation(); e.preventDefault(); } }, true);
+
+document.addEventListener('submit', (e) => {
+  if (e.target.dataset.actSubmit) { e.preventDefault(); A[e.target.dataset.actSubmit]?.({}, e.target); }
+});
 
 document.addEventListener('input', (e) => {
   const t = e.target;
