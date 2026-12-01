@@ -199,6 +199,13 @@ const PAY_METHODS = { card: 'Card', cash: 'Cash', check: 'Check' };
 const fullName = (c) => [c.firstName, c.lastName].filter(Boolean).join(' ') || 'New customer';
 const initials = (c) => ((c.firstName[0] || '') + (c.lastName[0] || '')).toUpperCase() || '?';
 const houseName = (h) => h.address || 'Unnamed house';
+// Follow-ups (step 4): logging a status with "Follow up after" set schedules one on the house, and the
+// server pushes the rep when it's due. Come Back and Lead default to 1 day until changed in Settings.
+const FOLLOW_UP_DEFAULT = { 'Come Back': 24, Lead: 24 };
+const FOLLOW_UP_CHOICES = [[0, 'Off'], [2, '2 hours'], [4, '4 hours'], [24, '1 day'], [48, '2 days'], [72, '3 days'], [168, '1 week'], [336, '2 weeks']];
+const followUpHours = (s) => (s ? s.followUpHours ?? FOLLOW_UP_DEFAULT[s.name] ?? 0 : 0);
+const myFollowUps = () => S.houses.filter((h) => h.followUp && h.followUp.repId === (me()?.id || null)).sort((a, b) => a.followUp.dueAt.localeCompare(b.followUp.dueAt));
+const followUpsDue = () => myFollowUps().filter((h) => new Date(h.followUp.dueAt) <= new Date()).length;
 const isLeadish = (s) => !!s && (s.kind === 'lead' || s.kind === 'sale');
 
 function periodStart(p) {
@@ -421,6 +428,7 @@ V.house = (e) => {
           return `<button class="stile" style="background:${on ? c : c + '24'};color:${on ? '#fff' : c}" data-act="knock" data-house="${h.id}" data-status="${s.id}">${ic(s.symbol)}<span>${esc(s.name)}</span></button>`;
         }).join('')}</div>`,
       ) +
+      followUpHTML(h) +
       sec('Customer') +
       group(cust ? customerRow(cust) : `<button class="row link" data-act="cust-create" data-house="${h.id}">${ic('person')}Create customer</button>`) +
       sec('House notes') +
@@ -429,6 +437,16 @@ V.house = (e) => {
       `<div class="group mt">${`<button class="row danger" data-act="house-del" data-id="${h.id}">Delete house</button>`}</div>`,
   };
 };
+
+function followUpHTML(h) {
+  const f = h.followUp;
+  if (!f) return sec('Follow-up') + group(`<button class="row link" data-act="fu-add" data-id="${h.id}">${ic('clock')}Add a follow-up</button>`);
+  const late = new Date(f.dueAt) <= new Date(), rep = get('reps', f.repId);
+  return sec('Follow-up') + group(
+    `<label class="row"><span class="lbl${late ? ' danger' : ''}">${late ? 'Overdue' : 'Due'}</span><input class="right" type="datetime-local" data-fu="${h.id}" value="${toLocalInput(f.dueAt)}"></label>` +
+    `<div class="row"><span class="grow"><span class="t">${esc(rep?.name || 'Unassigned')}</span>${f.note ? `<span class="s">${esc(f.note)}</span>` : ''}</span><button class="mini-btn" data-act="fu-done" data-id="${h.id}">Done</button></div>`,
+  ) + foot('A reminder is sent to their phone when it’s due (if notifications are on in Settings).');
+}
 
 function visitRow(v) {
   const s = get('statuses', v.statusId), r = get('reps', v.repId);
@@ -682,9 +700,22 @@ V.plannerRoot = () => {
       group(dayAppts.length
         ? dayAppts.map((a) => `<button class="row" data-act="appt-edit" data-id="${a.id}">${apptHTML(a, false)}</button>`).join('')
         : '<div class="row muted">No appointments</div>') +
+      followUpListHTML() +
       (needs.length ? sec('Needs a tech') + group(needs.map((a) => `<button class="row" data-act="appt-edit" data-id="${a.id}">${apptHTML(a, true)}</button>`).join('')) : ''),
   };
 };
+
+function followUpListHTML() {
+  const list = myFollowUps();
+  if (!list.length) return '';
+  const now = new Date();
+  return sec(`Your follow-ups (${list.length})`) + group(list.map((h) => {
+    const f = h.followUp, s = get('statuses', f.statusId), late = new Date(f.dueAt) <= now;
+    return `<button class="row" data-act="fu-show" data-id="${h.id}">${dot(s, 28)}<span class="grow"><span class="t">${esc(houseName(h))}</span>` +
+      `<span class="s">${esc(s?.name || '')}${f.note ? ` · ${esc(f.note)}` : ''}</span></span>` +
+      `<span class="right-meta${late ? ' late' : ''}"><span>${late ? 'Overdue' : dayKey(f.dueAt) === dayKey(now) ? 'Today' : fmtDay(f.dueAt)}</span><small>${fmtTime(f.dueAt)}</small></span></button>`;
+  }).join(''));
+}
 
 V.appt = (e) => {
   const d = e.draft;
@@ -807,15 +838,15 @@ function teamAccessHTML() {
 // Settings → Sale alerts: a push notification on this phone whenever a teammate logs a sale.
 function alertsHTML() {
   const st = Cloud.alertsState();
-  const row = (sub, btn) => group(`<div class="row"><span class="grow"><span class="t">Sale alerts</span><span class="s">${sub}</span></span>${btn}</div>`);
+  const row = (sub, btn) => group(`<div class="row"><span class="grow"><span class="t">Alerts</span><span class="s">${sub}</span></span>${btn}</div>`);
   const body = {
     on: row('On for this phone', '<button class="mini-btn" data-act="alerts-off">Turn off</button>'),
-    off: row('When a teammate makes a sale', '<button class="mini-btn" data-act="alerts-on">Turn on</button>'),
+    off: row('Teammates’ sales and your follow-ups', '<button class="mini-btn" data-act="alerts-on">Turn on</button>'),
     blocked: row('Blocked. Turn on in iPhone Settings → Notifications → Knock', ''),
     homescreen: row('Open Knock from its Home Screen icon to turn these on', ''),
     unsupported: row('This browser can’t show notifications', ''),
   }[st];
-  return sec('Notifications') + body + foot('Everyone who turns this on gets “🎉 Jay made a sale!” with the address, when Knock is closed or in the background. Nothing pops up while you’re using the app.');
+  return sec('Notifications') + body + foot('“🎉 Jay made a sale!” when a teammate sells, and “🚪 Time to follow up” when one of your follow-ups is due. They show when Knock is closed or in the background; nothing pops up while you’re using the app.');
 }
 
 V.settings = () => ({
@@ -859,7 +890,9 @@ V.status = (e) => {
     body:
       group(`<div class="row">${dot(s, 40)}<input class="big" data-bind="${b('name')}" value="${esc(s.name)}" placeholder="Name"></div>`) +
       `<div class="group mt"><label class="row"><span class="lbl">Counts as</span><select data-bind="${b('kind')}">${Object.entries(KINDS).map(([k, l]) => opt(k, l, s.kind)).join('')}</select></label>` +
-      `<label class="row"><span class="lbl">Position</span><input class="right" type="number" inputmode="numeric" data-type="pos" data-bind="${b('order')}" value="${s.order + 1}"></label></div>` +
+      `<label class="row"><span class="lbl">Position</span><input class="right" type="number" inputmode="numeric" data-type="pos" data-bind="${b('order')}" value="${s.order + 1}"></label>` +
+      `<label class="row"><span class="lbl">Follow up after</span><select data-type="number" data-bind="${b('followUpHours')}">${FOLLOW_UP_CHOICES.map(([h, l]) => opt(String(h), l, String(followUpHours(s)))).join('')}</select></label></div>` +
+      foot('Logging this status schedules a follow-up on the house and reminds the rep when it’s due.') +
       sec('Color') + group(swatches(s.colorHex, (c) => `data-act="set" data-bind="${b('colorHex')}" data-val="${c}"`)) +
       sec('Icon') + group(`<div class="igrid">${STATUS_ICONS.map((n) => `<button class="ib" style="background:${n === s.symbol ? s.colorHex : s.colorHex + '1f'};color:${n === s.symbol ? '#fff' : s.colorHex}" data-act="set" data-bind="${b('symbol')}" data-val="${n}" aria-label="${n}">${ic(n)}</button>`).join('')}</div>`) +
       `<div class="group mt"><button class="row danger" data-act="status-del" data-id="${s.id}">Delete status</button></div>`,
@@ -888,7 +921,9 @@ const TABS = [['map', 'Map', 'map'], ['customers', 'Customers', 'people'], ['pla
 
 function render() {
   document.body.dataset.tab = ui.tab;
-  $('#tabbar').innerHTML = TABS.map(([k, l, i]) => `<button class="tab${ui.tab === k ? ' on' : ''}" data-act="tab" data-tab="${k}">${ic(i)}<span>${l}</span></button>`).join('');
+  const due = followUpsDue();
+  $('#tabbar').innerHTML = TABS.map(([k, l, i]) => `<button class="tab${ui.tab === k ? ' on' : ''}" data-act="tab" data-tab="${k}">${ic(i)}<span>${l}</span>` +
+    `${k === 'planner' && due ? `<b class="badge" aria-label="${due} follow-ups due">${due}</b>` : ''}</button>`).join('');
   if (ui.tab === 'map') { renderMapUI(); drawMap(); } else renderPage();
   renderSheets();
 }
@@ -1366,6 +1401,21 @@ function addHouse(latlng, point) {
   });
 }
 
+// Switches to the map, centers on the house and opens it.
+function showHouse(id) {
+  const h = get('houses', id);
+  if (!h) return;
+  ui.tab = 'map';
+  ui.sheets = [];
+  render();
+  setTimeout(() => {
+    if (!map) return;
+    map.resize();
+    map.jumpTo({ center: [h.longitude, h.latitude], zoom: Math.max(map.getZoom(), 17.5) });
+  }, 0);
+  openHouse(h.id, false);
+}
+
 function openHouse(id, isNew) {
   openSheet({
     stack: [{ v: 'house', id }],
@@ -1459,11 +1509,32 @@ const A = {
     if (earlier.length) S.visits = S.visits.filter((v) => !earlier.includes(v));
     S.visits.push({ id: uid(), date: nowISO(), note, houseId: h.id, repId, statusId: s.id });
     h.statusId = s.id;
+    // A status with a follow-up rule schedules a new one; other neutral statuses (like Not Home) keep the
+    // one already there; leads without a rule, sales and no's clear it.
+    const hours = followUpHours(s);
+    if (hours) h.followUp = { dueAt: new Date(Date.now() + hours * 3600e3).toISOString(), repId, statusId: s.id, note, createdAt: nowISO() };
+    else if (s.kind !== 'neutral') h.followUp = null;
     save();
     navigator.vibrate?.(12);
     if (isLeadish(s) && !customerOf(h)) { const c = createCustomer(h); push('customer', c.id, true); } else render();
     drawMap();
   },
+  'fu-add'({ id }) {
+    const h = get('houses', id);
+    if (!h) return;
+    h.followUp = { dueAt: new Date(Date.now() + 24 * 3600e3).toISOString(), repId: me()?.id || null, statusId: h.statusId || null, note: '', createdAt: nowISO() };
+    save();
+    render();
+  },
+  'fu-done'({ id }) {
+    const h = get('houses', id);
+    if (!h) return;
+    h.followUp = null;
+    save();
+    render();
+    toast('Follow-up done');
+  },
+  'fu-show'({ id }) { showHouse(id); },
   'cust-create'({ house }) { const c = createCustomer(get('houses', house)); push('customer', c.id, true); },
   'cust-new'() { const c = createCustomer(null); push('customer', c.id, false); },
   'cust-del'({ id }, el) {
@@ -1829,6 +1900,10 @@ document.addEventListener('change', (e) => {
   const t = e.target;
   if (t.id === 'import-file' && t.files[0]) { importBackup(t.files[0]); t.value = ''; return; }
   if (t.tagName === 'SELECT' && t.dataset.bind) { setBind(t.dataset.bind, convert(t)); render(); }
+  if (t.dataset.fu && t.value) {
+    const h = get('houses', t.dataset.fu);
+    if (h?.followUp) { h.followUp = { ...h.followUp, dueAt: new Date(t.value).toISOString() }; save(); render(); }
+  }
   if (t.dataset.bind?.endsWith('.order')) render();
 });
 

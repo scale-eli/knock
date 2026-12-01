@@ -10,9 +10,12 @@
 
 const { setGlobalOptions } = require('firebase-functions');
 const { onCall } = require('firebase-functions/https');
+const { onSchedule } = require('firebase-functions/scheduler');
 const { initializeApp } = require('firebase-admin/app');
 const { getFirestore } = require('firebase-admin/firestore');
+const { getMessaging } = require('firebase-admin/messaging');
 const { requireMember } = require('./lib/guard');
+const { sendDueFollowUps } = require('./lib/followups');
 
 initializeApp();
 setGlobalOptions({ region: 'us-central1', maxInstances: 10 });
@@ -21,6 +24,11 @@ setGlobalOptions({ region: 'us-central1', maxInstances: 10 });
 exports.hello = onCall(async (request) => {
   const m = await requireMember(request, getFirestore());
   return { ok: true, email: m.email, role: m.role, serverTime: new Date().toISOString() };
+});
+
+// Step 4: follow-up reminders. Pushes reps when a "Come Back" / "Lead" follow-up comes due.
+exports.followUpReminders = onSchedule({ schedule: 'every 15 minutes', retryCount: 0 }, async () => {
+  await sendDueFollowUps(getFirestore(), getMessaging(), new Date());
 });
 
 // Step 2 (invoices + Stripe payment links) is built but OFF until Stripe is set up. To turn it on, set

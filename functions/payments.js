@@ -9,6 +9,7 @@ const logger = require('firebase-functions/logger');
 const { getFirestore } = require('firebase-admin/firestore');
 const { getMessaging } = require('firebase-admin/messaging');
 const { requireMember } = require('./lib/guard');
+const { pushToRep } = require('./lib/push');
 const { invoiceTotal, checkoutLineItems, validEmail, recordCheckoutPayment } = require('./lib/money');
 
 const APP_URL = 'https://scale-eli.github.io/knock/';
@@ -80,17 +81,11 @@ exports.stripeWebhook = onRequest({ secrets: [STRIPE_SECRET, STRIPE_WEBHOOK_SECR
 
 // "💵 Invoice #1004 paid" to the phones of the rep who wrote the invoice (if they turned on alerts).
 async function notifyRep(db, inv, amountCents) {
-  const rep = inv.repId ? (await db.collection('reps').doc(inv.repId).get()).data() : null;
-  if (!rep?.email) return;
-  const tokens = (await db.collection('pushTokens').where('email', '==', rep.email).get()).docs.map((d) => d.id);
-  if (!tokens.length) return;
   const customer = inv.customerId ? (await db.collection('customers').doc(inv.customerId).get()).data() : null;
   const who = [customer?.firstName, customer?.lastName].filter(Boolean).join(' ');
-  const dollars = `$${(amountCents / 100).toFixed(2)}`;
-  const r = await getMessaging().sendEachForMulticast({
-    tokens,
-    data: { title: `💵 Invoice #${inv.number || ''} paid`, body: `${dollars}${who ? ` from ${who}` : ''}`, houseId: customer?.houseId || '' },
+  await pushToRep(db, getMessaging(), inv.repId, {
+    title: `💵 Invoice #${inv.number || ''} paid`,
+    body: `$${(amountCents / 100).toFixed(2)}${who ? ` from ${who}` : ''}`,
+    houseId: customer?.houseId || '',
   });
-  // Forget phones that no longer accept pushes.
-  await Promise.all(r.responses.map((x, i) => (x.error?.code === 'messaging/registration-token-not-registered' ? db.collection('pushTokens').doc(tokens[i]).delete() : null)));
 }

@@ -48,6 +48,23 @@ firebase functions:secrets:set STRIPE_SECRET
 Secrets live in Google Secret Manager. Never put them in code, in `.env` files in this repo, or in
 the app.
 
+## Step 4: follow-up reminders
+
+In the app: logging **Come Back** or **Lead** schedules a follow-up on the house (1 day later; change
+it per status in Settings → a status → Follow up after). Your follow-ups are listed in **Planner**, with
+a red count on the Planner tab when some are due. Open a house to change the time or mark it **Done**.
+
+On the server: `followUpReminders` runs every 15 minutes and pushes "🚪 Time to follow up" to the rep's
+phone when one comes due (only phones with **Settings → Notifications → Alerts** turned on). Each
+reminder is sent once; it keeps a record in `followUpNotices` (server-only, no rules needed).
+
+Setup: just deploy. The first deploy of a scheduled function may ask to enable the Cloud Scheduler
+API; say yes.
+
+```bash
+firebase deploy --only functions:knock-server
+```
+
 ## Step 2: invoices and Stripe payment links
 
 > **Status: built, switched OFF.** Turn it on by setting `PAYMENTS_ON = true` in both
