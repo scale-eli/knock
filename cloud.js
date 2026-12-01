@@ -25,9 +25,13 @@ const FIREBASE_CONFIG = {
 const VAPID_KEY = 'BMipwmF3heKwg3PF4sTOBo2tKcf1F3DIuXsreSHJTvkPGvDFlddkNqa4Bqm79TRyYX5uxYUwZAfgrz6E4cEhPLE';
 const ALERTS_KEY = 'knock.saleAlerts'; // this phone's push token, when sale alerts are on
 const SHARED = ['reps', 'statuses', 'stages', 'houses', 'visits', 'customers', 'appointments', 'territories'];
+// Step 2 (invoices + Stripe payment links) is built but OFF until Stripe is set up: no Invoices on the
+// customer screen and nothing synced. Turn on together with PAYMENTS_ON in functions/index.js; see
+// docs/ROADMAP.md.
+const PAYMENTS_ON = false;
 // Newer collections. They sync the same way, but if the security rules don't allow them yet, only
 // these stop syncing; nobody gets locked out of the team.
-const EXTRA = ['invoices', 'payments'];
+const EXTRA = PAYMENTS_ON ? ['invoices', 'payments'] : [];
 const SYNCED = [...SHARED, ...EXTRA];
 
 const Cloud = {

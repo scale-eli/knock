@@ -539,11 +539,11 @@ V.customer = (e) => {
         appts.map((a) => `<button class="row" data-act="appt-edit" data-id="${a.id}">${apptHTML(a, true)}</button>`).join('') +
         `<button class="row link" data-act="appt-new" data-customer="${c.id}">${ic('calendar')}Schedule appointment</button>`,
       ) +
-      sec('Invoices') +
+      (PAYMENTS_ON ? sec('Invoices') +
       group(
         S.invoices.filter((i) => i.customerId === c.id).sort((a, b2) => b2.createdAt.localeCompare(a.createdAt)).map(invoiceRow).join('') +
         `<button class="row link" data-act="inv-new" data-customer="${c.id}">${ic('dollar')}New invoice</button>`,
-      ) +
+      ) : '') +
       sec('Notes') +
       group(`<div class="row"><textarea rows="3" data-bind="${b('notes')}" placeholder="Notes">${esc(c.notes)}</textarea></div>`) +
       `<div class="group mt"><button class="row danger" data-act="cust-del" data-id="${c.id}">Delete customer</button></div>` +

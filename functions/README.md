@@ -50,6 +50,9 @@ the app.
 
 ## Step 2: invoices and Stripe payment links
 
+> **Status: built, switched OFF.** Turn it on by setting `PAYMENTS_ON = true` in both
+> `functions/index.js` and `cloud.js`, then do the setup below. See `docs/ROADMAP.md`.
+
 What it adds: **Customers → a customer → New invoice**. Add items, then **Get card payment link** and
 text it to the customer. When they pay on Stripe's page, the invoice turns **Paid** on every phone and
 the rep who wrote it gets a "💵 Invoice paid" push (if they turned on alerts). Cash and check payments
