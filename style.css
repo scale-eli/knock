@@ -323,7 +323,7 @@ div.row[data-act] { cursor: pointer; }
 .toast button { border: 0; background: none; padding: 0; color: #4cb1ff; font-weight: 600; font-size: 14px; }
 
 /* ---------- Ask Knock ---------- */
-.round-btn.ask { position: absolute; left: 16px; top: calc(env(safe-area-inset-top) + 66px); color: var(--accent); }
+.round-btn.ask-btn { margin-bottom: 10px; }
 .pill-btn .ic { width: 16px; height: 16px; vertical-align: -3px; }
 .sheet-title .ic { width: 20px; height: 20px; color: var(--accent); vertical-align: -2px; }
 .ask { display: flex; flex-direction: column; gap: 10px; min-height: 52vh; }

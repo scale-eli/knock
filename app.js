@@ -1412,14 +1412,14 @@ function renderMapUI() {
   } else {
     const mine = oneADay(S.visits.filter((v) => v.repId === me()?.id && inPeriod(v.date, 'today')));
     const leads = mine.filter((v) => isLeadish(get('statuses', v.statusId))).length;
-    bottom = `<div class="bar-card"><span class="stat"><b>${mine.length}</b><small>doors today</small></span><i class="vdiv"></i>` +
+    bottom = `<button class="round-btn ask-btn" data-act="ask" aria-label="Ask Knock">${ic('wand')}</button>` +
+      `<div class="bar-card"><span class="stat"><b>${mine.length}</b><small>doors today</small></span><i class="vdiv"></i>` +
       `<span class="stat"><b>${leads}</b><small>leads</small></span><i class="vdiv"></i><span class="stat"><b>${S.houses.length}</b><small>on map</small></span>` +
       `<span class="grow hint">Tap map to add a house</span></div>`;
   }
   $('#map-ui').innerHTML =
     `<div class="map-top"><div class="chips">${chips}</div><button class="round-btn" data-act="map-menu" aria-label="Map menu">${ic('dots')}</button></div>` +
     `<button class="round-btn locate" data-act="locate" aria-label="My location">${ic('locate')}</button>` +
-    `<button class="round-btn ask" data-act="ask" aria-label="Ask Knock">${ic('wand')}</button>` +
     `<button class="round-btn sat${isSatellite() ? ' on' : ''}" data-act="map-type" aria-label="${isSatellite() ? 'Standard map' : 'Satellite view'}">${ic(isSatellite() ? 'map' : 'globe')}</button>` +
     `<button class="round-btn compass" id="compass" data-act="north" aria-label="Face north"><span class="needle"><i></i><b>N</b></span></button>` +
     `<div class="map-bottom">${bottom}</div>`;
