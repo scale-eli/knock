@@ -15,11 +15,11 @@ owner's accounts (Firebase deploys, Stripe, Twilio, Meta) as instructions for Cl
 | 2 | Invoices + Stripe payment links | **Built, switched off.** Waiting on a Stripe account |
 | 3 | Texting (Twilio) + Inbox | **On hold.** Waiting on Twilio + A2P 10DLC registration |
 | 4 | Automations: door status → follow-up + reminder | **Built.** Follow-ups work in the app now; push reminders start once `followUpReminders` is deployed |
-| 5 | Lead capture: public form/QR, then Meta Lead Ads | Not started |
+| 5 | Lead capture: public form/QR, then Meta Lead Ads | **Saved for later.** Not started; doesn’t need Stripe or Twilio |
 | 6 | Service plans + agreements + e-signatures | Not started (needs step 2) |
 | 7 | "Ask Knock" AI assistant | **Built.** Offline answers work now; Claude answers once `ANTHROPIC_KEY` is set and `askKnock` is deployed |
 
-Step 5 doesn't depend on Stripe or Twilio and can be built next.
+Next up when the owner is ready: step 5 (no outside accounts needed for the public form/QR part; Meta Lead Ads needs a Meta app and App Review). After that, turn on step 2 once Stripe is set up, then step 3 once Twilio is approved, then step 6.
 
 ## Decisions made
 
