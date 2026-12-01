@@ -730,7 +730,8 @@ V.settings = () => ({
     ) +
     (teamMode() ? sec('Account') + group(`<div class="row"><span class="grow"><span class="t">${esc(Cloud.email)}</span><span class="s">${Cloud.role === 'owner' ? 'Team owner' : 'Team member'} · syncing</span></span><button class="mini-btn" data-act="sign-out">Sign out</button></div>` +
       (me() ? `<label class="row"><span class="lbl">Your name</span><input class="right" data-bind="reps.${me().id}.name" value="${esc(me().name)}" placeholder="First and last name" autocomplete="name"></label>` : '')) +
-      foot('This is the name your team sees on the leaderboard and appointments. Your email is never shown to them.') + alertsHTML() : '') +
+      foot('This is the name your team sees on the leaderboard and appointments. Your email is never shown to them.') + alertsHTML() +
+      (Cloud.role === 'owner' ? sec('Server') + group(`<div class="row"><span class="grow"><span class="t">Knock server</span><span class="s">Payments, texts and the assistant run here</span></span><button class="mini-btn" data-act="server-test">Test</button></div>`) : '') : '') +
     sec('Data') +
     group(
       (teamMode() ? '' : `<button class="row link" data-act="demo">${ic('wand')}Load demo neighborhood</button>`) +
@@ -1427,6 +1428,12 @@ const A = {
   'member-del'({ email }) { if (confirm(`Remove ${email} from the team? They won’t be able to open the team’s data.`)) Cloud.removeMember(email); },
   'alerts-on'() { Cloud.enableAlerts().catch((e) => { toast('Couldn’t turn on alerts'); console.error(e); render(); }); },
   'alerts-off'() { Cloud.disableAlerts(); },
+  'server-test'() {
+    toast('Checking the server…');
+    Cloud.call('hello')
+      .then((r) => toast(`Server is working (${r.role})`))
+      .catch((e) => toast(e.code === 'functions/not-found' || e.code === 'not-found' ? 'Server isn’t set up yet' : e.message === 'offline' ? 'You’re offline' : `Server error: ${e.message}`));
+  },
   'sign-out'() { if (confirm('Sign out of Knock on this phone?')) { Cloud.signOut(); ui.sheets = []; ui.stacks = { customers: [], planner: [], pipeline: [], team: [] }; } },
   'rep-del'({ id }) { if (confirm('Remove this teammate? Their past knocks stay, unassigned.')) { deleteRep(id); render(); } },
 

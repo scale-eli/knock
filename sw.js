@@ -2,7 +2,7 @@
 // with the cache as a fallback; MapLibre is cache-first. Map tiles and fonts are served from cache
 // and refreshed in the background, so streets you've viewed still show without a signal.
 // Address lookups and team sync (Firestore) always go to the network.
-const VERSION = 'knock-v24';
+const VERSION = 'knock-v25';
 const TILES = 'knock-tiles';
 const SHELL = [
   './', 'index.html', 'style.css', 'mapstyle.js', 'cloud.js', 'app.js', 'manifest.webmanifest',
@@ -16,6 +16,7 @@ const LIBS = [
   'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js',
   'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js',
   'https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging-compat.js',
+  'https://www.gstatic.com/firebasejs/10.14.1/firebase-functions-compat.js',
 ];
 
 self.addEventListener('install', (e) => {

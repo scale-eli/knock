@@ -1,0 +1,10 @@
+{
+  "functions": [
+    {
+      "source": "functions",
+      "codebase": "knock-server",
+      "runtime": "nodejs22",
+      "ignore": ["node_modules", ".git", "*.local", "*.test.js", "firebase-debug.log"]
+    }
+  ]
+}

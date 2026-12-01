@@ -131,6 +131,13 @@ const Cloud = {
     openLinkedHouse();
   },
 
+  /* ---------- server (Cloud Functions in functions/) ---------- */
+  // Calls one of Knock's server functions as the signed-in teammate; resolves to what it returns.
+  call(name, data = {}) {
+    if (!this.user || !firebase.functions) return Promise.reject(new Error('offline'));
+    return firebase.app().functions('us-central1').httpsCallable(name)(data).then((r) => r.data);
+  },
+
   /* ---------- sale alerts (push notifications) ---------- */
   // 'on' | 'off' | 'blocked' | 'homescreen' (iPhone: only works from the home screen icon) | 'unsupported'
   alertsState() {
