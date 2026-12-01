@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Payment</title>
+  <style>
+    :root { --bg: #f2f2f7; --card: #fff; --text: #000; --sec: #6c6c70; --ok: #30a46c; --warn: #f76b15; color-scheme: light; }
+    @media (prefers-color-scheme: dark) { :root { --bg: #000; --card: #1c1c1e; --text: #fff; --sec: #98989f; color-scheme: dark; } }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 24px 16px; background: var(--bg); color: var(--text);
+      font: 17px/1.4 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif; }
+    .card { width: 100%; max-width: 380px; background: var(--card); border-radius: 24px; padding: 32px 24px; text-align: center; }
+    .mark { width: 64px; height: 64px; margin: 0 auto 16px; border-radius: 50%; display: grid; place-items: center; color: #fff; font-size: 34px; background: var(--ok); }
+    .canceled .mark { background: var(--warn); }
+    h1 { font-size: 24px; margin: 0 0 8px; }
+    p { margin: 0; color: var(--sec); }
+  </style>
+</head>
+<body>
+  <div class="card" id="card">
+    <div class="mark" id="mark">✓</div>
+    <h1 id="head">Payment received</h1>
+    <p id="text">Thank you! A receipt is on its way to your email.</p>
+  </div>
+  <script>
+    // Where Stripe sends the customer after the payment page: ?n=<invoice number>[&canceled=1]
+    const q = new URLSearchParams(location.search), n = (q.get('n') || '').replace(/[^\w-]/g, '');
+    if (q.get('canceled')) {
+      document.getElementById('card').className = 'card canceled';
+      document.getElementById('mark').textContent = '!';
+      document.getElementById('head').textContent = 'Payment not finished';
+      document.getElementById('text').textContent = 'No charge was made. You can open the payment link again whenever you’re ready.';
+    } else if (n) {
+      document.getElementById('text').textContent = `Thank you! Invoice #${n} is paid. A receipt is on its way to your email.`;
+    }
+  </script>
+</body>
+</html>

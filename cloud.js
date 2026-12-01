@@ -25,6 +25,10 @@ const FIREBASE_CONFIG = {
 const VAPID_KEY = 'BMipwmF3heKwg3PF4sTOBo2tKcf1F3DIuXsreSHJTvkPGvDFlddkNqa4Bqm79TRyYX5uxYUwZAfgrz6E4cEhPLE';
 const ALERTS_KEY = 'knock.saleAlerts'; // this phone's push token, when sale alerts are on
 const SHARED = ['reps', 'statuses', 'stages', 'houses', 'visits', 'customers', 'appointments', 'territories'];
+// Newer collections. They sync the same way, but if the security rules don't allow them yet, only
+// these stop syncing; nobody gets locked out of the team.
+const EXTRA = ['invoices', 'payments'];
+const SYNCED = [...SHARED, ...EXTRA];
 
 const Cloud = {
   enabled: typeof firebase !== 'undefined',
@@ -33,7 +37,10 @@ const Cloud = {
   role: null,         // 'owner' | 'member'
   ready: false,       // true once the team's data has loaded and pushes are allowed
   members: [],        // [{ email, role, name }]
-  synced: Object.fromEntries(SHARED.map((c) => [c, new Map()])), // coll -> id -> JSON last seen in Firestore
+  synced: Object.fromEntries(SYNCED.map((c) => [c, new Map()])), // coll -> id -> JSON last seen in Firestore
+  live: new Set(),    // collections whose first snapshot has arrived; only these are pushed
+  blocked: new Set(), // EXTRA collections the security rules refused
+  inflight: [],       // writes not yet confirmed by the server
   unsubs: [],
   db: null,
   auth: null,
@@ -79,13 +86,17 @@ const Cloud = {
     const local = Object.fromEntries(SHARED.map((c) => [c, S[c]]));
     let pending = SHARED.length;
     const first = new Set();
-    for (const coll of SHARED) {
+    this.live = new Set();
+    for (const coll of SYNCED) {
       this.unsubs.push(this.db.collection(coll).onSnapshot((snap) => {
         if (!first.has(coll)) {
           // First load: the team's data replaces whatever this phone had.
           first.add(coll);
           S[coll] = snap.docs.map((d) => ({ ...d.data(), id: d.id }));
           this.synced[coll] = new Map(S[coll].map((x) => [x.id, JSON.stringify(x)]));
+          this.live.add(coll);
+          this.blocked.delete(coll);
+          if (EXTRA.includes(coll)) { if (this.ready) { saveLocal(); scheduleRender(); } return; }
           if (--pending === 0) this.loaded(local);
           return;
         }
@@ -105,7 +116,10 @@ const Cloud = {
           changed = true;
         }
         if (changed) { saveLocal(); scheduleRender(); }
-      }, (e) => { if (e.code === 'permission-denied') this.gate('notInvited'); }));
+      }, (e) => {
+        if (e.code !== 'permission-denied') return;
+        if (EXTRA.includes(coll)) this.refused(coll); else this.gate('notInvited');
+      }));
     }
     if (this.role === 'owner') this.unsubs.push(this.db.collection('members').onSnapshot((snap) => {
       this.members = snap.docs.map((d) => d.data()).sort((a, b) => (a.role === 'owner' ? -1 : b.role === 'owner' ? 1 : a.email.localeCompare(b.email)));
@@ -117,7 +131,7 @@ const Cloud = {
     if (!S.statuses.length && this.role === 'owner') {
       // Empty team and this is the owner: upload everything already on this phone.
       for (const c of SHARED) S[c] = local[c];
-      this.synced = Object.fromEntries(SHARED.map((c) => [c, new Map()]));
+      for (const c of SHARED) this.synced[c] = new Map();
       if (!S.statuses.length) Object.assign(S, Object.fromEntries(SHARED.map((c) => [c, defaults()[c]])));
       toast('Uploading your data to the team…');
     }
@@ -187,7 +201,8 @@ const Cloud = {
   push() {
     if (!this.ready) return;
     const ops = [];
-    for (const coll of SHARED) {
+    for (const coll of SYNCED) {
+      if (!this.live.has(coll)) continue; // not loaded yet: pushing now could overwrite newer server data
       const seen = this.synced[coll];
       const now = new Set();
       for (const x of S[coll]) {
@@ -198,15 +213,35 @@ const Cloud = {
       }
       for (const id of [...seen.keys()]) if (!now.has(id)) { ops.push(['delete', coll, id]); seen.delete(id); }
     }
-    for (let i = 0; i < ops.length; i += 450) {
-      const batch = this.db.batch();
-      for (const [op, coll, id, data] of ops.slice(i, i + 450)) {
-        const ref = this.db.collection(coll).doc(id);
-        if (op === 'set') batch.set(ref, data); else batch.delete(ref);
+    // Newer collections go in their own batches, so a rules problem there can't hold back the rest.
+    const core = ops.filter((o) => !EXTRA.includes(o[1])), extra = ops.filter((o) => EXTRA.includes(o[1]));
+    for (const [list, isExtra] of [[core, false], [extra, true]]) {
+      for (let i = 0; i < list.length; i += 450) {
+        const batch = this.db.batch();
+        for (const [op, coll, id, data] of list.slice(i, i + 450)) {
+          const ref = this.db.collection(coll).doc(id);
+          if (op === 'set') batch.set(ref, data); else batch.delete(ref);
+        }
+        // Offline: Firestore queues this and sends it when the phone reconnects.
+        const done = batch.commit().catch((e) => {
+          if (e.code === 'permission-denied' && isExtra) this.refused(list[0][1]);
+          else toast(e.code === 'permission-denied' ? 'You no longer have access to this team' : 'Couldn’t sync — will retry');
+          throw e;
+        });
+        this.inflight.push(done);
+        done.catch(() => {}).finally(() => { this.inflight = this.inflight.filter((x) => x !== done); });
       }
-      // Offline: Firestore queues this and sends it when the phone reconnects.
-      batch.commit().catch((e) => toast(e.code === 'permission-denied' ? 'You no longer have access to this team' : 'Couldn’t sync — will retry'));
     }
+  },
+
+  // Resolves once this phone's changes so far have reached the server (rejects if one was refused).
+  flush() { return Promise.all(this.inflight); },
+
+  refused(coll) {
+    if (this.blocked.has(coll)) return;
+    this.blocked.add(coll);
+    toast('Invoices can’t sync yet: the database rules need updating (see functions/README.md)');
+    scheduleRender();
   },
 
   stop() {

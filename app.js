@@ -16,6 +16,9 @@ const rint = (a, b) => Math.floor(rnd(a, b + 1));
 
 const moneyFmt = new Intl.NumberFormat(undefined, { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
 const money = (v) => moneyFmt.format(v || 0);
+const centsFmt = new Intl.NumberFormat(undefined, { style: 'currency', currency: 'USD' });
+const cents = (c) => centsFmt.format((c || 0) / 100);
+const toCents = (v) => Math.round((parseFloat(String(v).replace(/[^\d.]/g, '')) || 0) * 100);
 const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' });
 
 function ago(iso) {
@@ -124,7 +127,7 @@ function defaults() {
     reps: [{ id: uid(), name: 'Me', colorHex: '#0090FF', isMe: true }],
     statuses: st.map((s, i) => ({ id: uid(), name: s[0], symbol: s[1], colorHex: s[2], kind: s[3], order: i })),
     stages: sg.map((s, i) => ({ id: uid(), name: s[0], colorHex: s[1], order: i })),
-    houses: [], visits: [], customers: [], appointments: [], territories: [],
+    houses: [], visits: [], customers: [], appointments: [], territories: [], invoices: [], payments: [],
     mapCenter: null, mapZoom: 17,
   };
 }
@@ -145,10 +148,16 @@ function migrateStages(j) {
   });
 }
 
+// Data saved before invoices existed (on this phone or in a backup) gets empty lists.
+function addMissing(j) {
+  for (const k of ['invoices', 'payments']) if (!Array.isArray(j[k])) j[k] = [];
+  return j;
+}
+
 function load() {
   try {
     const j = JSON.parse(localStorage.getItem(KEY));
-    if (j && Array.isArray(j.statuses)) { migrateStages(j); return j; }
+    if (j && Array.isArray(j.statuses)) { migrateStages(j); return addMissing(j); }
   } catch { /* fall through to defaults */ }
   return defaults();
 }
@@ -174,6 +183,19 @@ const visitsOf = (h) => S.visits.filter((v) => v.houseId === h.id).sort((a, b) =
 // A door counts once per rep per day: keeps each rep's latest knock at each house per day.
 const oneADay = (vs) => [...new Map([...vs].sort((a, b) => a.date.localeCompare(b.date)).map((v) => [`${v.repId}|${v.houseId}|${dayKey(v.date)}`, v])).values()];
 const customerOf = (h) => S.customers.find((c) => c.houseId === h.id);
+const lineCents = (l) => Math.round((Number(l.qty) || 0) * (Number(l.unitCents) || 0));
+const invoiceTotal = (inv) => (inv.lineItems || []).reduce((t, l) => t + lineCents(l), 0);
+const paymentsOf = (inv) => S.payments.filter((p) => p.invoiceId === inv.id).sort((a, b) => a.paidAt.localeCompare(b.paidAt));
+// Payments decide "paid" (Stripe's are written by the server), so an older copy of an invoice can't undo it.
+function invoiceStatus(inv) {
+  if (inv.status === 'void') return 'void';
+  const ps = paymentsOf(inv);
+  if (ps.length && ps.reduce((t, p) => t + (p.amountCents || 0), 0) >= invoiceTotal(inv)) return 'paid';
+  if (inv.status === 'sent' && inv.dueDate && inv.dueDate < dayKey(new Date())) return 'overdue';
+  return inv.status === 'paid' ? 'paid' : inv.status || 'draft';
+}
+const INVOICE_STATUS = { draft: ['Draft', '#8B8D98'], sent: ['Sent', '#0090FF'], overdue: ['Overdue', '#E5484D'], paid: ['Paid', '#30A46C'], void: ['Void', '#8B8D98'] };
+const PAY_METHODS = { card: 'Card', cash: 'Cash', check: 'Check' };
 const fullName = (c) => [c.firstName, c.lastName].filter(Boolean).join(' ') || 'New customer';
 const initials = (c) => ((c.firstName[0] || '') + (c.lastName[0] || '')).toUpperCase() || '?';
 const houseName = (h) => h.address || 'Unnamed house';
@@ -517,6 +539,11 @@ V.customer = (e) => {
         appts.map((a) => `<button class="row" data-act="appt-edit" data-id="${a.id}">${apptHTML(a, true)}</button>`).join('') +
         `<button class="row link" data-act="appt-new" data-customer="${c.id}">${ic('calendar')}Schedule appointment</button>`,
       ) +
+      sec('Invoices') +
+      group(
+        S.invoices.filter((i) => i.customerId === c.id).sort((a, b2) => b2.createdAt.localeCompare(a.createdAt)).map(invoiceRow).join('') +
+        `<button class="row link" data-act="inv-new" data-customer="${c.id}">${ic('dollar')}New invoice</button>`,
+      ) +
       sec('Notes') +
       group(`<div class="row"><textarea rows="3" data-bind="${b('notes')}" placeholder="Notes">${esc(c.notes)}</textarea></div>`) +
       `<div class="group mt"><button class="row danger" data-act="cust-del" data-id="${c.id}">Delete customer</button></div>` +
@@ -532,6 +559,86 @@ function draftBarHTML(customerId) {
   return `<button class="draft-bar" data-act="appt-restore">${ic('calendar')}<span class="grow"><span class="t">${e.id ? 'Appointment' : 'New appointment'}</span>` +
     `<span class="s">${esc(fmtDayTime(d.start))} · Not saved</span></span><span class="draft-open">Open</span></button><div class="draft-space"></div>`;
 }
+
+/* --- invoices --- */
+
+function invoiceRow(inv) {
+  const [label, hex] = INVOICE_STATUS[invoiceStatus(inv)];
+  return `<button class="row" data-act="inv-open" data-id="${inv.id}"><span class="grow"><span class="t">Invoice #${esc(inv.number)}</span>` +
+    `<span class="s">${fmtDay(inv.createdAt)}${inv.dueDate ? ` · due ${fmtDay(keyToDate(inv.dueDate))}` : ''}</span></span>${chip(label, hex)}<span class="val">${cents(invoiceTotal(inv))}</span></button>`;
+}
+
+V.invoice = (e) => {
+  const d = e.draft, inv = e.id && get('invoices', e.id);
+  const st = inv ? invoiceStatus(inv) : 'draft', [label, hex] = INVOICE_STATUS[st];
+  const c = get('customers', d.customerId), ps = inv ? paymentsOf(inv) : [];
+  const open = st !== 'paid' && st !== 'void';
+  const line = (l, i) => `<div class="row inv-line">` +
+    `<input class="inv-desc" data-line="${i}" data-field="desc" value="${esc(l.desc)}" placeholder="Item or service" autocapitalize="sentences"${open ? '' : ' disabled'}>` +
+    `<input class="inv-qty" data-line="${i}" data-field="qty" type="text" inputmode="decimal" value="${esc(l.qty)}" aria-label="Quantity"${open ? '' : ' disabled'}>` +
+    `<span class="inv-x">×</span>` +
+    `<input class="inv-price" data-line="${i}" data-field="price" type="text" inputmode="decimal" value="${l.unitCents ? (l.unitCents / 100).toFixed(2) : ''}" placeholder="$0.00" aria-label="Price"${open ? '' : ' disabled'}>` +
+    (open ? `<button class="icon-btn" data-act="inv-line-del" data-i="${i}" aria-label="Remove item">${ic('x')}</button>` : '') + `</div>`;
+  const link = e.link || (inv?.checkoutUrl && inv.checkoutExpiresAt > Date.now() + 60000 ? { url: inv.checkoutUrl, expiresAt: inv.checkoutExpiresAt } : null);
+  return {
+    title: `Invoice #${esc(d.number)}`,
+    left: `<button class="pill-btn" data-act="sheet-close">${open ? 'Cancel' : 'Close'}</button>`,
+    right: open ? `<button class="pill-btn strong" data-act="inv-save">Save</button>` : '',
+    body:
+      group(
+        `<div class="row"><span class="lbl">Customer</span><span class="val">${esc(c ? fullName(c) : 'No customer')}</span></div>` +
+        `<div class="row"><span class="lbl">Status</span><span class="val">${chip(label, hex)}</span></div>`,
+      ) +
+      sec('Items') +
+      group(
+        d.lineItems.map(line).join('') +
+        (open ? `<button class="row link" data-act="inv-line-add">${ic('plus')}Add item</button>` : '') +
+        `<div class="row inv-total"><span class="grow">Total</span><b id="inv-total">${cents(invoiceTotal(d))}</b></div>`,
+      ) +
+      sec('Details') +
+      group(
+        `<label class="row"><span class="lbl">Due</span><input class="right" type="date" data-draft="dueDate" value="${esc(d.dueDate || '')}"${open ? '' : ' disabled'}></label>` +
+        `<div class="row"><textarea rows="2" data-draft="notes" placeholder="Notes for this invoice"${open ? '' : ' disabled'}>${esc(d.notes)}</textarea></div>`,
+      ) +
+      (ps.length ? sec('Payments') + group(ps.map((p) => `<div class="row"><span class="grow"><span class="t">${cents(p.amountCents)} · ${PAY_METHODS[p.method] || esc(p.method)}</span><span class="s">${fmtDayTime(p.paidAt)}</span></span></div>`).join('')) : '') +
+      (open ? sec('Get paid') + group(
+        (link
+          ? `<div class="row"><span class="grow"><span class="t">Payment link ready</span><span class="s">Card or Apple Pay · works until ${fmtDayTime(new Date(link.expiresAt).toISOString())}</span></span></div>` +
+            `<button class="row link" data-act="inv-text">${ic('message')}Text link to ${esc(c?.firstName || 'customer')}</button>` +
+            `<button class="row link" data-act="inv-share">${ic('upload')}Share or copy link</button>`
+          : `<button class="row link" data-act="inv-link"${e.busy ? ' disabled' : ''}>${ic('dollar')}${e.busy ? 'Creating payment link…' : 'Get card payment link'}</button>`) +
+        `<div class="row"><span class="grow">Paid another way</span><button class="mini-btn" data-act="inv-paid" data-m="cash">Cash</button><button class="mini-btn" data-act="inv-paid" data-m="check">Check</button></div>`,
+      ) + foot('The payment link opens a secure Stripe page. When the customer pays, this invoice turns Paid on everyone’s phone.') : '') +
+      (inv ? `<div class="group mt">${open
+        ? (st === 'draft' && !ps.length ? `<button class="row danger" data-act="inv-del">Delete invoice</button>` : `<button class="row danger" data-act="inv-void">Void invoice</button>`)
+        : ''}</div>` : ''),
+  };
+};
+
+function invoiceDraft(inv) {
+  return {
+    customerId: inv.customerId || '', number: inv.number, repId: inv.repId || null, status: inv.status || 'draft',
+    dueDate: inv.dueDate || '', notes: inv.notes || '',
+    lineItems: (inv.lineItems?.length ? inv.lineItems : [{ desc: '', qty: 1, unitCents: 0 }]).map((l) => ({ ...l })),
+  };
+}
+
+// Writes the open invoice sheet's draft into S (creating the invoice the first time); returns it.
+function saveInvoice(e) {
+  const d = e.draft;
+  const lineItems = d.lineItems
+    .map((l) => ({ desc: String(l.desc || '').trim(), qty: Number(l.qty) || 1, unitCents: Math.max(0, Math.round(Number(l.unitCents) || 0)) }))
+    .filter((l) => l.desc || l.unitCents);
+  const rec = { ...d, lineItems, totalCents: lineItems.reduce((t, l) => t + lineCents(l), 0), updatedAt: nowISO() };
+  let inv = e.id && get('invoices', e.id);
+  if (inv) Object.assign(inv, rec, { status: inv.status === 'void' ? 'void' : inv.status === 'draft' ? rec.status : inv.status });
+  else { S.invoices.push(inv = { id: uid(), createdAt: nowISO(), ...rec }); e.id = inv.id; }
+  e.draft.lineItems = lineItems.length ? lineItems.map((l) => ({ ...l })) : [{ desc: '', qty: 1, unitCents: 0 }];
+  save();
+  return inv;
+}
+
+const nextInvoiceNumber = () => Math.max(1000, ...S.invoices.map((i) => Number(i.number) || 0)) + 1;
 
 /* --- planner --- */
 
@@ -1312,7 +1419,7 @@ function importBackup(file) {
       const need = ['reps', 'statuses', 'stages', 'houses', 'visits', 'customers', 'appointments', 'territories'];
       if (!need.every((k) => Array.isArray(data[k]))) throw new Error('bad file');
       if (!confirm('Replace everything in Knock with this backup?')) return;
-      S = data;
+      S = addMissing(data);
       save();
       ui.stacks = { customers: [], planner: [], pipeline: [], team: [] };
       ui.sheets = [];
@@ -1398,6 +1505,86 @@ const A = {
     if (ui.minimized) askSaveDraft(open); else open();
   },
   'appt-restore'() { restoreAppt(); },
+
+  'inv-new'({ customer }) {
+    const due = new Date(); due.setDate(due.getDate() + 14);
+    openSheet({ stack: [{ v: 'invoice', draft: invoiceDraft({ customerId: customer, number: nextInvoiceNumber(), repId: me()?.id || null, dueDate: dayKey(due) }) }] });
+  },
+  'inv-open'({ id }) {
+    const inv = get('invoices', id);
+    if (inv) openSheet({ stack: [{ v: 'invoice', id, draft: invoiceDraft(inv) }] });
+  },
+  'inv-line-add'(_, el) { const e = topEntry(el); e.draft.lineItems.push({ desc: '', qty: 1, unitCents: 0 }); render(); },
+  'inv-line-del'({ i }, el) {
+    const e = topEntry(el);
+    e.draft.lineItems.splice(+i, 1);
+    if (!e.draft.lineItems.length) e.draft.lineItems.push({ desc: '', qty: 1, unitCents: 0 });
+    render();
+  },
+  'inv-save'(_, el) {
+    const e = topEntry(el);
+    if (!e.draft.lineItems.some((l) => l.desc || l.unitCents)) { toast('Add an item first'); return; }
+    saveInvoice(e);
+    closeSheet();
+  },
+  async 'inv-link'(_, el) {
+    const e = topEntry(el);
+    if (!teamMode()) { toast('Sign in to your team to take card payments'); return; }
+    if (!navigator.onLine) { toast('Payment links need a signal'); return; }
+    if (Cloud.blocked.has('invoices')) { toast('Invoices can’t sync yet: the database rules need updating'); return; }
+    const inv = saveInvoice(e);
+    if (invoiceTotal(inv) < 50) { toast('Card payments need a total of at least $0.50'); render(); return; }
+    e.busy = true; render();
+    try {
+      await Promise.race([Cloud.flush(), new Promise((_, no) => setTimeout(() => no(new Error('Still syncing — try again in a moment')), 15000))]);
+      e.link = await Cloud.call('createCheckoutLink', { invoiceId: inv.id });
+    } catch (err) {
+      toast(err.code === 'permission-denied' && Cloud.blocked.has('invoices') ? 'Invoices can’t sync yet: the database rules need updating' : err.message === 'offline' ? 'Payment links need a signal' : err.message || 'Couldn’t create the link');
+    }
+    e.busy = false;
+    render();
+  },
+  'inv-text'(_, el) {
+    const e = topEntry(el), c = get('customers', e.draft.customerId), link = e.link?.url || get('invoices', e.id)?.checkoutUrl;
+    if (!link) return;
+    const body = `Hi${c?.firstName ? ` ${c.firstName}` : ''}, here’s invoice #${e.draft.number} for ${cents(invoiceTotal(e.draft))}. You can pay securely here: ${link}`;
+    const to = (c?.phone || '').replace(/[^\d+]/g, '');
+    location.href = `sms:${to}${/iPhone|iPad|Macintosh/.test(navigator.userAgent) ? '&' : '?'}body=${encodeURIComponent(body)}`;
+  },
+  async 'inv-share'(_, el) {
+    const e = topEntry(el), link = e.link?.url || get('invoices', e.id)?.checkoutUrl;
+    if (!link) return;
+    try {
+      if (navigator.share) await navigator.share({ title: `Invoice #${e.draft.number}`, url: link });
+      else { await navigator.clipboard.writeText(link); toast('Link copied'); }
+    } catch (err) { if (err.name !== 'AbortError') toast('Couldn’t share the link'); }
+  },
+  'inv-paid'({ m }, el) {
+    const e = topEntry(el);
+    if (!e.draft.lineItems.some((l) => l.desc || l.unitCents)) { toast('Add an item first'); return; }
+    const inv = saveInvoice(e);
+    const due = invoiceTotal(inv) - paymentsOf(inv).reduce((t, p) => t + (p.amountCents || 0), 0);
+    if (due <= 0 || !confirm(`Record ${cents(due)} paid by ${PAY_METHODS[m].toLowerCase()}?`)) { render(); return; }
+    S.payments.push({ id: uid(), invoiceId: inv.id, customerId: inv.customerId || null, amountCents: due, method: m, paidAt: nowISO(), recordedBy: me()?.id || null });
+    inv.status = 'paid';
+    inv.paidAt = nowISO();
+    save();
+    render();
+  },
+  'inv-void'(_, el) {
+    const e = topEntry(el), inv = get('invoices', e.id);
+    if (!inv || !confirm('Void this invoice? Its payment link stops being offered here.')) return;
+    inv.status = 'void';
+    save();
+    closeSheet();
+  },
+  'inv-del'(_, el) {
+    const e = topEntry(el);
+    if (!confirm('Delete this draft invoice?')) return;
+    S.invoices = S.invoices.filter((i) => i.id !== e.id);
+    save();
+    closeSheet();
+  },
   'appt-save'(_, el) {
     saveAppt(topEntry(el));
     closeSheet();
@@ -1627,6 +1814,15 @@ document.addEventListener('input', (e) => {
   if (t.id === 'cust-search') { ui.search = t.value; $('#cust-list').innerHTML = customerListHTML(); return; }
   if (t.dataset.bind) setBind(t.dataset.bind, convert(t));
   if (t.dataset.draft) { const entry = topEntry(t); if (entry) entry.draft[t.dataset.draft] = convert(t); }
+  if (t.dataset.line != null) {
+    const entry = topEntry(t), l = entry?.draft.lineItems[+t.dataset.line];
+    if (!l) return;
+    if (t.dataset.field === 'desc') l.desc = t.value;
+    else if (t.dataset.field === 'qty') l.qty = parseFloat(t.value) || 0;
+    else l.unitCents = toCents(t.value);
+    const total = $('#inv-total');
+    if (total) total.textContent = cents(invoiceTotal(entry.draft));
+  }
 });
 
 document.addEventListener('change', (e) => {

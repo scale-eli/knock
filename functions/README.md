@@ -48,6 +48,46 @@ firebase functions:secrets:set STRIPE_SECRET
 Secrets live in Google Secret Manager. Never put them in code, in `.env` files in this repo, or in
 the app.
 
+## Step 2: invoices and Stripe payment links
+
+What it adds: **Customers → a customer → New invoice**. Add items, then **Get card payment link** and
+text it to the customer. When they pay on Stripe's page, the invoice turns **Paid** on every phone and
+the rep who wrote it gets a "💵 Invoice paid" push (if they turned on alerts). Cash and check payments
+are recorded by tapping **Cash** or **Check**.
+
+Functions: `createCheckoutLink` (the app asks for a payment page) and `stripeWebhook` (Stripe reports
+a payment). Payments are written by the server into `payments`; the app treats an invoice as paid when
+its payments cover the total.
+
+Setup, in this order:
+
+1. **Database rules.** The app now syncs two new collections, `invoices` and `payments`. In the
+   Firebase console → Firestore → Rules, add rules for both that are the same as the existing rule for
+   `customers` (team members can read and write), then Publish. Until then the app shows "Invoices
+   can't sync yet" and everything else keeps working.
+2. **Stripe account.** Sign up at stripe.com. Start in **Test mode** (toggle at the top of the
+   dashboard). Under Settings → Customer emails, turn on **Successful payments** so customers get receipts.
+3. **Secret key.** Developers → API keys → Secret key (`sk_test_...` in test mode), then:
+   ```bash
+   firebase functions:secrets:set STRIPE_SECRET
+   ```
+4. **Webhook secret.** Deploy once so the webhook exists, then in Stripe: Developers → Webhooks →
+   Add endpoint:
+   - URL: `https://us-central1-knock-817e0.cloudfunctions.net/stripeWebhook`
+   - Events: `checkout.session.completed` and `checkout.session.async_payment_succeeded`
+
+   Copy its signing secret (`whsec_...`) and run:
+   ```bash
+   firebase functions:secrets:set STRIPE_WEBHOOK_SECRET
+   firebase deploy --only functions:knock-server
+   ```
+   (The first deploy asks for both secrets; if STRIPE_WEBHOOK_SECRET doesn't exist yet, set it to
+   `placeholder`, deploy, create the webhook, then set the real value and deploy again.)
+5. **Try it in test mode.** Make an invoice, get the link, open it, and pay with card
+   `4242 4242 4242 4242`, any future date, any CVC. The invoice should turn Paid within seconds.
+6. **Go live.** Switch Stripe to live mode, set `STRIPE_SECRET` to the live `sk_live_...` key, add the
+   same webhook in live mode, set its `whsec_...` as `STRIPE_WEBHOOK_SECRET`, and deploy again.
+
 ## Tests
 
 ```bash
