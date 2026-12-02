@@ -910,7 +910,7 @@ function alertsHTML() {
   const st = Cloud.alertsState();
   const row = (sub, btn) => group(`<div class="row"><span class="grow"><span class="t">Alerts</span><span class="s">${sub}</span></span>${btn}</div>`);
   const body = {
-    on: row('On for this phone', '<button class="mini-btn" data-act="alerts-off">Turn off</button>'),
+    on: row('On for this phone', '<button class="mini-btn" data-act="alerts-test">Send test</button><button class="mini-btn" data-act="alerts-off">Turn off</button>'),
     off: row('Teammates’ sales and your follow-ups', '<button class="mini-btn" data-act="alerts-on">Turn on</button>'),
     blocked: row('Blocked. Turn on in iPhone Settings → Notifications → Knock', ''),
     homescreen: row('Open Knock from its Home Screen icon to turn these on', ''),
@@ -1793,6 +1793,20 @@ const A = {
   'member-del'({ email }) { if (confirm(`Remove ${email} from the team? They won’t be able to open the team’s data.`)) Cloud.removeMember(email); },
   'alerts-on'() { Cloud.enableAlerts().catch((e) => { toast('Couldn’t turn on alerts'); console.error(e); render(); }); },
   'alerts-off'() { Cloud.disableAlerts(); },
+  async 'alerts-test'() {
+    if (!navigator.onLine) { toast('You’re offline'); return; }
+    // Re-register this phone first, so the test reaches it even if its token changed.
+    await Cloud.saveToken().catch(() => {});
+    toast('Now close Knock. A test notification arrives in about 15 seconds.');
+    try {
+      const r = await Cloud.call('testPush');
+      if (!r.phones) toast('This phone isn’t registered. Turn alerts off and on again.');
+      else if (!r.delivered) toast('The notification service refused it. Turn alerts off and on again.');
+      else toast('Test sent. It only shows while Knock is closed or in the background.');
+    } catch (e) {
+      toast(e.code === 'functions/not-found' || e.code === 'not-found' ? 'The server needs updating before tests work' : `Couldn’t send: ${e.message}`);
+    }
+  },
   'server-test'() {
     toast('Checking the server…');
     Cloud.call('hello')

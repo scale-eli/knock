@@ -16,6 +16,7 @@ const { getFirestore } = require('firebase-admin/firestore');
 const { getMessaging } = require('firebase-admin/messaging');
 const { requireMember } = require('./lib/guard');
 const { sendDueFollowUps } = require('./lib/followups');
+const { sendTestPush } = require('./lib/testpush');
 
 initializeApp();
 setGlobalOptions({ region: 'us-central1', maxInstances: 10 });
@@ -24,6 +25,13 @@ setGlobalOptions({ region: 'us-central1', maxInstances: 10 });
 exports.hello = onCall(async (request) => {
   const m = await requireMember(request, getFirestore());
   return { ok: true, email: m.email, role: m.role, serverTime: new Date().toISOString() };
+});
+
+// Settings → Notifications → Send test: notifies the caller's own phones ~15 seconds later.
+exports.testPush = onCall({ timeoutSeconds: 60 }, async (request) => {
+  const db = getFirestore();
+  const m = await requireMember(request, db);
+  return sendTestPush(db, getMessaging(), m.email);
 });
 
 // Step 4: follow-up reminders. Pushes reps when a "Come Back" / "Lead" follow-up comes due.
